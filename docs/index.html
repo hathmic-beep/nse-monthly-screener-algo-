@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NSE Monthly Quality-Momentum Algo | Day-Wise NAV Index</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #0f172a;
+      --accent: #2563eb;
+      --green: #16a34a;
+      --green-bg: #dcfce7;
+      --red: #dc2626;
+      --red-bg: #fee2e2;
+      --amber: #d97706;
+      --amber-bg: #fef3c7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 24px;
+    }
+    .container { max-width: 1280px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
+      gap: 16px; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid var(--border);
+    }
+    h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .badge {
+      background: var(--card); border: 1px solid var(--border); border-radius: 999px;
+      padding: 6px 14px; font-size: 0.8rem; color: var(--muted); font-weight: 500;
+    }
+    .kpi-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 16px; margin-bottom: 24px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 18px 20px; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    }
+    .kpi-label { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+    .kpi-value { font-size: 1.55rem; font-weight: 700; margin-top: 6px; letter-spacing: -0.02em; }
+    .kpi-sub { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
+
+    .chart-header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; margin-bottom: 16px;
+    }
+    .btn-group { display: inline-flex; background: #f1f5f9; padding: 4px; border-radius: 10px; gap: 4px; }
+    .btn {
+      border: none; background: transparent; padding: 6px 12px; border-radius: 7px;
+      font-size: 0.82rem; font-weight: 600; color: var(--muted); cursor: pointer;
+    }
+    .btn.active { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
+    .chart-wrap { position: relative; height: 340px; width: 100%; }
+
+    .tabs { display: flex; gap: 8px; margin: 28px 0 16px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+    .tab-btn {
+      border: 1px solid transparent; background: transparent; padding: 8px 16px;
+      border-radius: 8px; font-weight: 600; font-size: 0.9rem; color: var(--muted); cursor: pointer;
+    }
+    .tab-btn.active { background: var(--primary); color: #fff; }
+
+    .month-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      margin-bottom: 12px; overflow: hidden;
+    }
+    .month-summary {
+      padding: 14px 18px; display: flex; flex-wrap: wrap; justify-content: space-between;
+      align-items: center; gap: 12px; cursor: pointer; user-select: none;
+    }
+    .month-summary:hover { background: #f8fafc; }
+    .pill {
+      display: inline-block; padding: 2px 9px; border-radius: 999px;
+      font-size: 0.76rem; font-weight: 600;
+    }
+    .pill-buy { background: var(--green-bg); color: var(--green); }
+    .pill-sell { background: var(--red-bg); color: var(--red); }
+    .pill-neutral { background: #f1f5f9; color: var(--text); }
+    .month-details { display: none; padding: 0 18px 18px; border-top: 1px solid var(--border); }
+    .month-card.open .month-details { display: block; }
+
+    .split-tables { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
+    @media (max-width: 900px) { .split-tables { grid-template-columns: 1fr; } }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.76rem; text-transform: uppercase; background: #f8fafc; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .table-scroll { max-height: 520px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; }
+    .search-bar {
+      width: 100%; max-width: 320px; padding: 8px 12px; border: 1px solid var(--border);
+      border-radius: 8px; font-size: 0.88rem; margin-bottom: 12px;
+    }
+    .rules-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
+    .rule-tag {
+      background: #eff6ff; color: #1d4ed8; border: 1px solid #dbeafe;
+      font-size: 0.76rem; font-weight: 600; padding: 4px 10px; border-radius: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>NSE All-Cap Monthly Quality-Momentum Portfolio</h1>
+        <p class="subtitle">Upstox V3 Daily OHLCV + Point-in-Time Fundamentals • Capital: ₹3,00,00,000 (₹3 Cr)</p>
+      </div>
+      <div class="badge" id="lastUpdated">Loading data...</div>
+    </header>
+
+    <div class="rules-bar" id="rulesBar"></div>
+
+    <div class="kpi-grid">
+      <div class="card">
+        <div class="kpi-label">Day-Wise NAV Index</div>
+        <div class="kpi-value" id="kpiIndex">—</div>
+        <div class="kpi-sub">Base = 100.00 at Inception</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Current Portfolio NAV</div>
+        <div class="kpi-value" id="kpiNav">—</div>
+        <div class="kpi-sub" id="kpiTotalRet">—</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">5-Year CAGR</div>
+        <div class="kpi-value" id="kpiCagr">—</div>
+        <div class="kpi-sub" id="kpiDays">—</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Max Drawdown</div>
+        <div class="kpi-value neg" id="kpiMaxDd">—</div>
+        <div class="kpi-sub">Peak-to-Trough Daily NAV</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Active Stocks Held</div>
+        <div class="kpi-value" id="kpiPositions">—</div>
+        <div class="kpi-sub" id="kpiMonths">—</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="chart-header">
+        <div>
+          <strong style="font-size: 1rem;">Day-Wise NAV Index Trajectory</strong>
+          <div style="font-size: 0.82rem; color: var(--muted);">Daily mark-to-market curve across all NSE trading days</div>
+        </div>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+          <div class="btn-group" id="metricToggle">
+            <button class="btn active" data-metric="nav_index">NAV Index (Base 100)</button>
+            <button class="btn" data-metric="nav_inr">NAV (₹ Cr)</button>
+          </div>
+          <div class="btn-group" id="rangeToggle">
+            <button class="btn" data-days="63">3M</button>
+            <button class="btn" data-days="252">1Y</button>
+            <button class="btn" data-days="756">3Y</button>
+            <button class="btn active" data-days="0">5Y ALL</button>
+          </div>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="navChart"></canvas>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="monthlyTab">Monthly Rebalance Activities</button>
+      <button class="tab-btn" data-tab="dailyTab">Day-Wise NAV Index Table</button>
+    </div>
+
+    <section id="monthlyTab">
+      <div id="monthlyList"></div>
+    </section>
+
+    <section id="dailyTab" style="display: none;">
+      <div class="card">
+        <input type="text" id="dailySearch" class="search-bar" placeholder="Filter by date (e.g. 2026-12 or 2025-04-01)..." />
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th class="num">NAV Index</th>
+                <th class="num">NAV (₹)</th>
+                <th class="num">Daily %</th>
+                <th class="num">Drawdown %</th>
+                <th class="num">Invested (₹)</th>
+                <th class="num">Cash (₹)</th>
+                <th class="num">Stocks</th>
+                <th>Activity</th>
+              </tr>
+            </thead>
+            <tbody id="dailyTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    let rawData = null;
+    let chartInstance = null;
+    let currentMetric = "nav_index";
+    let currentDays = 0;
+
+    const fmtINR = (val) => "₹" + Number(val || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 });
+    const fmtCr = (val) => "₹" + (Number(val || 0) / 1e7).toFixed(2) + " Cr";
+
+    async function initDashboard() {
+      const res = await fetch("dashboard_data.json?t=" + Date.now());
+      rawData = await res.json();
+
+      document.getElementById("lastUpdated").textContent = "Updated: " + rawData.generated_at_ist + " IST";
+
+      const rulesBar = document.getElementById("rulesBar");
+      (rawData.strategy_rules || []).forEach(rule => {
+        const span = document.createElement("span");
+        span.className = "rule-tag";
+        span.textContent = rule;
+        rulesBar.appendChild(span);
+      });
+
+      const s = rawData.summary;
+      document.getElementById("kpiIndex").textContent = s.current_nav_index.toFixed(2);
+      document.getElementById("kpiNav").textContent = fmtCr(s.final_nav_inr);
+      const retEl = document.getElementById("kpiTotalRet");
+      retEl.textContent = `${s.total_return_pct >= 0 ? "+" : ""}${s.total_return_pct.toFixed(2)}% vs ₹3.00 Cr`;
+      retEl.className = "kpi-sub " + (s.total_return_pct >= 0 ? "pos" : "neg");
+
+      const cagrEl = document.getElementById("kpiCagr");
+      cagrEl.textContent = `${s.cagr_5y_pct >= 0 ? "+" : ""}${s.cagr_5y_pct.toFixed(2)}%`;
+      cagrEl.className = "kpi-value " + (s.cagr_5y_pct >= 0 ? "pos" : "neg");
+
+      document.getElementById("kpiDays").textContent = `${s.total_trading_days} NSE Trading Days`;
+      document.getElementById("kpiMaxDd").textContent = `${s.max_drawdown_pct.toFixed(2)}%`;
+      document.getElementById("kpiPositions").textContent = s.active_positions;
+      document.getElementById("kpiMonths").textContent = `Across ${s.total_months} Monthly Cycles`;
+
+      renderChart();
+      renderMonthlyActivities();
+      renderDailyTable(rawData.daily_nav.slice().reverse());
+    }
+
+    function renderChart() {
+      const ctx = document.getElementById("navChart").getContext("2d");
+      let series = rawData.daily_nav;
+      if (currentDays > 0 && series.length > currentDays) {
+        series = series.slice(series.length - currentDays);
+      }
+
+      const labels = series.map(d => d.date);
+      const values = series.map(d => currentMetric === "nav_index" ? d.nav_index : +(d.nav_inr / 1e7).toFixed(4));
+
+      if (chartInstance) chartInstance.destroy();
+      chartInstance = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels,
+          datasets: [{
+            label: currentMetric === "nav_index" ? "NAV Index (Base 100)" : "Portfolio NAV (₹ Cr)",
+            data: values,
+            borderColor: "#2563eb",
+            backgroundColor: "rgba(37, 99, 235, 0.08)",
+            borderWidth: 2,
+            pointRadius: 0,
+            pointHoverRadius: 4,
+            fill: true,
+            tension: 0.15
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: "index", intersect: false },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: (ctx) => currentMetric === "nav_index"
+                  ? `NAV Index: ${ctx.parsed.y.toFixed(2)}`
+                  : `NAV: ₹${ctx.parsed.y.toFixed(2)} Cr`
+              }
+            }
+          },
+          scales: {
+            x: { ticks: { maxTicksLimit: 10, color: "#64748b" }, grid: { display: false } },
+            y: { ticks: { color: "#64748b" }, grid: { color: "#f1f5f9" } }
+          }
+        }
+      });
+    }
+
+    function renderMonthlyActivities() {
+      const container = document.getElementById("monthlyList");
+      container.innerHTML = "";
+
+      rawData.monthly_activities.forEach((m, idx) => {
+        const card = document.createElement("div");
+        card.className = "month-card" + (idx === 0 ? " open" : "");
+
+        const tradesRows = m.trades.length
+          ? m.trades.map(t => `
+              <tr>
+                <td><span class="pill ${t.action === "BUY" ? "pill-buy" : "pill-sell"}">${t.action}</span></td>
+                <td><strong>${t.symbol}</strong></td>
+                <td class="num">${t.qty}</td>
+                <td class="num">₹${t.price.toFixed(2)}</td>
+                <td class="num">${fmtINR(t.amount_inr)}</td>
+                <td class="num ${t.realized_pnl_inr > 0 ? "pos" : (t.realized_pnl_inr < 0 ? "neg" : "")}">
+                  ${t.realized_pnl_inr !== null ? fmtINR(t.realized_pnl_inr) : "—"}
+                </td>
+              </tr>
+            `).join("")
+          : `<tr><td colspan="6" style="color: var(--muted);">No rebalance orders executed this month.</td></tr>`;
+
+        const holdRows = m.holdings.length
+          ? m.holdings.map(h => `
+              <tr>
+                <td><strong>${h.symbol}</strong></td>
+                <td class="num">${h.qty}</td>
+                <td class="num">₹${h.price.toFixed(2)}</td>
+                <td class="num">${fmtINR(h.value_inr)}</td>
+              </tr>
+            `).join("")
+          : `<tr><td colspan="4" style="color: var(--muted);">100% Cash (0 stocks qualified screener).</td></tr>`;
+
+        card.innerHTML = `
+          <div class="month-summary" onclick="this.parentElement.classList.toggle('open')">
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <strong style="font-size:1rem;">${m.month}</strong>
+              <span style="color:var(--muted); font-size:0.82rem;">Rebalanced: ${m.rebalance_date}</span>
+              <span class="pill pill-neutral">Screened: ${m.qualified_count}</span>
+              <span class="pill pill-buy">+${m.buys_count} Buys</span>
+              <span class="pill pill-sell">-${m.sells_count} Sells</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:16px; font-size:0.88rem;">
+              <span>Index: <strong>${m.nav_index.toFixed(2)}</strong></span>
+              <span>NAV: <strong>${fmtCr(m.nav_inr)}</strong></span>
+              <span style="color:var(--muted);">Cash: ${fmtCr(m.cash_inr)}</span>
+            </div>
+          </div>
+          <div class="month-details">
+            <div class="split-tables">
+              <div>
+                <h4 style="font-size:0.82rem; text-transform:uppercase; color:var(--muted); margin-bottom:8px;">Monthly Orders (Buys & Sells)</h4>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Side</th>
+                      <th>Symbol</th>
+                      <th class="num">Qty</th>
+                      <th class="num">Price</th>
+                      <th class="num">Value</th>
+                      <th class="num">Realized P&L</th>
+                    </tr>
+                  </thead>
+                  <tbody>${tradesRows}</tbody>
+                </table>
+              </div>
+              <div>
+                <h4 style="font-size:0.82rem; text-transform:uppercase; color:var(--muted); margin-bottom:8px;">Post-Rebalance Holdings (${m.active_positions_count})</h4>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Symbol</th>
+                      <th class="num">Qty</th>
+                      <th class="num">Price</th>
+                      <th class="num">Market Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>${holdRows}</tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    function renderDailyTable(rows) {
+      const tbody = document.getElementById("dailyTableBody");
+      tbody.innerHTML = rows.map(d => `
+        <tr>
+          <td><strong>${d.date}</strong></td>
+          <td class="num"><strong>${d.nav_index.toFixed(2)}</strong></td>
+          <td class="num">${fmtINR(d.nav_inr)}</td>
+          <td class="num ${d.day_change_pct >= 0 ? "pos" : "neg"}">
+            ${d.day_change_pct >= 0 ? "+" : ""}${d.day_change_pct.toFixed(2)}%
+          </td>
+          <td class="num ${d.drawdown_pct < 0 ? "neg" : ""}">${d.drawdown_pct.toFixed(2)}%</td>
+          <td class="num">${fmtINR(d.invested_inr)}</td>
+          <td class="num">${fmtINR(d.cash_inr)}</td>
+          <td class="num">${d.positions_count}</td>
+          <td>${d.is_rebalance_day ? '<span class="pill pill-buy">Rebalance</span>' : '<span style="color:var(--muted);">MTM</span>'}</td>
+        </tr>
+      `).join("");
+    }
+
+    document.getElementById("metricToggle").addEventListener("click", (e) => {
+      if (!e.target.dataset.metric) return;
+      document.querySelectorAll("#metricToggle .btn").forEach(b => b.classList.remove("active"));
+      e.target.classList.add("active");
+      currentMetric = e.target.dataset.metric;
+      renderChart();
+    });
+
+    document.getElementById("rangeToggle").addEventListener("click", (e) => {
+      if (!e.target.dataset.days) return;
+      document.querySelectorAll("#rangeToggle .btn").forEach(b => b.classList.remove("active"));
+      e.target.classList.add("active");
+      currentDays = Number(e.target.dataset.days);
+      renderChart();
+    });
+
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById("monthlyTab").style.display = btn.dataset.tab === "monthlyTab" ? "block" : "none";
+        document.getElementById("dailyTab").style.display = btn.dataset.tab === "dailyTab" ? "block" : "none";
+      });
+    });
+
+    document.getElementById("dailySearch").addEventListener("input", (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      const filtered = rawData.daily_nav
+        .slice()
+        .reverse()
+        .filter(d => d.date.includes(q));
+      renderDailyTable(filtered);
+    });
+
+    initDashboard();
+  </script>
+</body>
+</html>
