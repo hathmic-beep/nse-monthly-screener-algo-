@@ -1,3 +1,6 @@
+import gzip
+import io
+import json
 import os
 import time
 from datetime import datetime, timedelta
@@ -7,35 +10,96 @@ from typing import Dict, List
 import pandas as pd
 import requests
 
-NSE_INSTRUMENTS_URL = (
+NSE_INSTRUMENTS_JSON_URL = (
     "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
+)
+COMPLETE_INSTRUMENTS_CSV_URL = (
+    "https://assets.upstox.com/market-quote/instruments/exchange/complete.csv.gz"
 )
 UPSTOX_V3_HIST_URL = (
     "https://api.upstox.com/v3/historical-candle/{instrument_key}/days/1/{to_date}/{from_date}"
 )
 
 
+def _decode_json_response(resp: requests.Response):
+    """Parse JSON safely, including gzipped payloads if not auto-decompressed."""
+    raw = resp.content
+    if not raw:
+        raise ValueError("Empty response body")
+    if raw[:2] == b"\x1f\x8b":
+        raw = gzip.decompress(raw)
+    text = raw.decode("utf-8", errors="replace").strip()
+    if not text:
+        raise ValueError("Decoded response text is empty")
+    return json.loads(text)
+
+
 def fetch_nse_equities() -> pd.DataFrame:
-    """Download Upstox NSE instrument master and filter for standard EQ stocks."""
-    resp = requests.get(NSE_INSTRUMENTS_URL, timeout=60)
-    resp.raise_for_status()
-    df = pd.DataFrame(resp.json())
+    """Download Upstox NSE instrument master (JSON first, CSV fallback) and filter for NSE_EQ."""
+    headers = {"Accept": "application/json", "User-Agent": "Mozilla/5.0"}
 
-    required_cols = {"segment", "instrument_key", "isin"}
-    if not required_cols.issubset(df.columns):
-        raise RuntimeError(f"Unexpected instrument columns: {list(df.columns)}")
+    # 1. Try NSE JSON instruments file
+    try:
+        resp = requests.get(NSE_INSTRUMENTS_JSON_URL, headers=headers, timeout=60)
+        resp.raise_for_status()
+        payload = _decode_json_response(resp)
+        records = payload.get("data", payload) if isinstance(payload, dict) else payload
+        df = pd.DataFrame(records)
 
-    eq = df[
-        (df["segment"] == "NSE_EQ")
-        & (df.get("instrument_type", "EQ") == "EQ")
+        if not df.empty and {"segment", "instrument_key"}.issubset(df.columns):
+            eq = df[
+                (df["segment"] == "NSE_EQ")
+                & (df.get("instrument_type", "EQ") == "EQ")
+            ].copy()
+            symbol_col = (
+                "trading_symbol"
+                if "trading_symbol" in eq.columns
+                else ("symbol" if "symbol" in eq.columns else "name")
+            )
+            eq["symbol"] = eq[symbol_col].astype(str).str.strip()
+            eq["isin"] = eq.get("isin", "").astype(str).str.strip()
+            eq["instrument_key"] = eq["instrument_key"].astype(str).str.strip()
+            eq = eq[eq["instrument_key"] != ""].drop_duplicates(subset=["instrument_key"]).reset_index(drop=True)
+            if not eq.empty:
+                return eq[["symbol", "isin", "instrument_key"]]
+    except Exception as exc:
+        print(f"Warning: NSE JSON instruments fetch failed ({exc}). Trying complete CSV fallback...")
+
+    # 2. Fallback to complete.csv.gz
+    resp_csv = requests.get(COMPLETE_INSTRUMENTS_CSV_URL, headers=headers, timeout=90)
+    resp_csv.raise_for_status()
+    csv_raw = resp_csv.content
+    if csv_raw[:2] == b"\x1f\x8b":
+        csv_raw = gzip.decompress(csv_raw)
+    if not csv_raw.strip():
+        raise RuntimeError(
+            f"Upstox instrument files returned empty content. Status={resp_csv.status_code}"
+        )
+
+    df_csv = pd.read_csv(io.BytesIO(csv_raw), low_memory=False)
+    if not {"segment", "instrument_key"}.issubset(df_csv.columns):
+        raise RuntimeError(f"Unexpected CSV columns: {list(df_csv.columns)}")
+
+    eq_csv = df_csv[
+        (df_csv["segment"] == "NSE_EQ")
+        & (df_csv.get("instrument_type", "EQ") == "EQ")
     ].copy()
-
-    symbol_col = "trading_symbol" if "trading_symbol" in eq.columns else "name"
-    eq["symbol"] = eq[symbol_col].astype(str).str.strip()
-    eq["isin"] = eq["isin"].astype(str).str.strip()
-    eq["instrument_key"] = eq["instrument_key"].astype(str).str.strip()
-    eq = eq[eq["isin"] != ""].drop_duplicates(subset=["instrument_key"]).reset_index(drop=True)
-    return eq[["symbol", "isin", "instrument_key"]]
+    symbol_col = (
+        "tradingsymbol"
+        if "tradingsymbol" in eq_csv.columns
+        else ("trading_symbol" if "trading_symbol" in eq_csv.columns else "name")
+    )
+    eq_csv["symbol"] = eq_csv[symbol_col].astype(str).str.strip()
+    eq_csv["isin"] = eq_csv.get("isin", "").astype(str).str.strip()
+    eq_csv["instrument_key"] = eq_csv["instrument_key"].astype(str).str.strip()
+    eq_csv = (
+        eq_csv[eq_csv["instrument_key"] != ""]
+        .drop_duplicates(subset=["instrument_key"])
+        .reset_index(drop=True)
+    )
+    if eq_csv.empty:
+        raise RuntimeError("Filtered NSE_EQ instrument list is empty.")
+    return eq_csv[["symbol", "isin", "instrument_key"]]
 
 
 def fetch_candles_range(
@@ -65,8 +129,11 @@ def fetch_candles_range(
                 time.sleep(2.0 * (attempt + 1))
                 continue
             if r.status_code == 200:
-                candles = r.json().get("data", {}).get("candles", [])
-                all_rows.extend(candles)
+                try:
+                    candles = r.json().get("data", {}).get("candles", [])
+                    all_rows.extend(candles)
+                except ValueError:
+                    pass
                 break
             time.sleep(0.5)
         cur_start = cur_end + timedelta(days=1)
@@ -74,7 +141,6 @@ def fetch_candles_range(
     if not all_rows:
         return pd.DataFrame(columns=["date", "open", "high", "low", "close", "volume"])
 
-    # Upstox candle format: [timestamp, open, high, low, close, volume, open_interest]
     rows = []
     for c in all_rows:
         dt_str = str(c[0])[:10]
@@ -104,7 +170,7 @@ def sync_all_nse_candles(
     cache_dir: str = "cache/daily",
     max_sleep_per_req: float = 0.03,
 ) -> pd.DataFrame:
-    """Fetch/update daily candles for all NSE EQ instruments (extra 1y buffer for 200-DMA)."""
+    """Fetch/update daily candles for all NSE EQ instruments."""
     out_dir = Path(cache_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
