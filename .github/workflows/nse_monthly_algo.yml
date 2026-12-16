@@ -1,22 +1,19 @@
-name: NSE Monthly Screener & 5Y Backtest
+name: NSE Monthly Screener & Daily NAV Index
 
 on:
   schedule:
     - cron: "0 4 1 * *"
   workflow_dispatch:
     inputs:
-      mode:
-        description: "Run mode: monthly_scan or backtest_5y"
-        required: true
-        default: "backtest_5y"
-        type: choice
-        options:
-          - monthly_scan
-          - backtest_5y
       capital:
         description: "Capital in INR (default 30000000 = 3 Crore)"
         required: true
         default: "30000000"
+        type: string
+      years:
+        description: "Backtest lookback years"
+        required: true
+        default: "5"
         type: string
 
 permissions:
@@ -50,24 +47,20 @@ jobs:
         run: |
           python src/fetch_nse_upstox_data.py
 
-      - name: Execute backtest or monthly allocation
+      - name: Run 5Y backtest & generate docs/dashboard_data.json
         env:
-          RUN_MODE: ${{ github.event.inputs.mode || 'monthly_scan' }}
           CAPITAL_INR: ${{ github.event.inputs.capital || '30000000' }}
+          YEARS_LOOKBACK: ${{ github.event.inputs.years || '5' }}
         run: |
-          if [ "$RUN_MODE" = "backtest_5y" ]; then
-            python src/backtest_monthly_nse.py --capital "$CAPITAL_INR" --years 5
-          else
-            python src/monthly_rebalance_paper.py
-          fi
+          python src/backtest_monthly_nse.py --capital "$CAPITAL_INR" --years "$YEARS_LOOKBACK"
 
-      - name: Commit updated cache and results
+      - name: Commit updated cache and dashboard data
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if ! git diff --staged --quiet; then
-            git commit -m "chore: update NSE candles and monthly algo outputs (${{ github.run_id }})"
+            git commit -m "chore: update daily NAV index and monthly activities (${{ github.run_id }})"
             git pull --rebase origin main || true
             git push origin main
           fi
